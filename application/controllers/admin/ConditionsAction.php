@@ -130,18 +130,14 @@ class ConditionsAction extends SurveyCommonAction
         }
 
         //BEGIN Sanitizing POSTed data
-        if (!isset($iSurveyID)) {
-            $iSurveyID = returnGlobal('sid');
-        }
-        if (!isset($qid)) {
-            $qid = returnGlobal('qid');
-        }
+        $iSurveyID = LSYii_Application::getSurveyId();
+        $qid = LSYii_Application::getQuestionId();
+
         if (!isset($gid)) {
             $gid = returnGlobal('gid');
         }
         $gid = (int) $gid;
-        $qid = (int) $qid;
-
+        $this->checkPermission($qid, 'read');
         $p_scenario = returnGlobal('scenario');
         $p_cqid = returnGlobal('cqid');
         if ($p_cqid == '') {
@@ -190,6 +186,9 @@ class ConditionsAction extends SurveyCommonAction
 
         // This will redirect after logic is reset
         if ($p_subaction == "resetsurveylogic") {
+            if (!Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'update')) {
+                throw new CHttpException(403, gT("Access denied!", 'unescaped'));
+            }
             $this->resetSurveyLogic($iSurveyID);
         }
 
@@ -222,6 +221,7 @@ class ConditionsAction extends SurveyCommonAction
             'p_method'      => $p_method,
             'qid'           => $qid,
             'gid'           => $gid,
+            'sid'           => $iSurveyID,
             'request'       => $request
         );
 
@@ -422,6 +422,8 @@ class ConditionsAction extends SurveyCommonAction
         Yii::import('application.helpers.admin.ajax_helper', true);
         $request = Yii::app()->request;
         $data = $this->getQuickAddData($request);
+        $qid = LSYii_Application::getQuestionId();
+        $this->checkPermission($qid, 'update');
 
         list($message, $status) = $this->insertConditionAjax($data);
 
@@ -543,49 +545,60 @@ class ConditionsAction extends SurveyCommonAction
     protected function applySubaction($p_subaction, array $args)
     {
         /** @var string $p_cid */
-        /** @var string $qid */
-        /** @var string $gid */
+        /** @var integer $qid */
+        /** @var integer $gid */
+        /** @var integer $sid */
         /** @var string $p_newscenarionum */
         /** @var string $p_scenario */
         extract($args);
+        $qid = LSYii_Application::getQuestionId();
         switch ($p_subaction) {
             // Insert new condition
             case "insertcondition":
+                $this->checkPermission($qid, 'update');
                 $this->insertCondition($args);
                 break;
             // Update entry if this is an edit
             case "updatecondition":
+                $this->checkPermission($qid, 'update');
                 $this->updateCondition($args);
                 break;
             // Delete entry if this is delete
             case "delete":
+                $this->checkPermission($qid, 'update');
                 $this->surveyCondition->deleteCondition($qid, $p_cid);
                 $this->redirectToConditionStart($qid, $gid);
                 break;
             // Delete all conditions in this scenario
             case "deletescenario":
+                $this->checkPermission($qid, 'update');
                 $this->surveyCondition->deleteScenario($qid, $p_scenario);
                 $this->redirectToConditionStart($qid, $gid);
                 break;
             // Update scenario
             case "updatescenario":
+                $this->checkPermission($qid, 'update');
                 $this->surveyCondition->updateScenario($p_newscenarionum, $qid, $p_scenario, Yii::app());
                 break;
             // Delete all conditions for this question
             case "deleteallconditions":
+                $this->checkPermission($qid, 'update');
                 $this->surveyCondition->deleteAllConditions($qid, Yii::app());
                 $this->redirectToConditionStart($qid, $gid);
                 break;
             // Renumber scenarios
             case "renumberscenarios":
+                $this->checkPermission($qid, 'update');
                 $this->renumberScenarios($qid);
                 $this->redirectToConditionStart($qid, $gid);
                 break;
             // Copy conditions if this is copy
             case "copyconditions":
+                $this->checkPermission($qid, 'update');
                 $this->copyConditions($args);
                 break;
             case "getconditiontext":
+                $this->checkPermission($qid, 'read');
                 $this->getConditionText($qid);
         }
     }
@@ -625,7 +638,8 @@ class ConditionsAction extends SurveyCommonAction
     public function getCopyForm(int $qid, int $gid, array $conditionsList, array $pquestions): string
     {
         App()->getClientScript()->registerScriptFile(App()->getConfig('adminscripts') . 'checkgroup.js', LSYii_ClientScript::POS_BEGIN);
-
+        $qid = LSYii_Application::getQuestionId();
+        $this->checkPermission($qid, 'read');
         $url = $this->getcontroller()->createUrl(
             '/admin/conditions/sa/index/subaction/copyconditions/',
             array(
@@ -671,6 +685,7 @@ class ConditionsAction extends SurveyCommonAction
         /** @var string $method */
         /** @var string $scenariocount */
         extract($args);
+        $qid = LSYii_Application::getQuestionId();
         $result = '';
 
         $js_getAnswers_onload = $this->getJsAnswersToSelect($cquestions, $p_cquestions, $p_canswers);
@@ -712,6 +727,7 @@ class ConditionsAction extends SurveyCommonAction
             'addConditionToScenarioNr' => Yii::app()->request->getQuery('scenarioNr'),
             'surveyIsAnonymized' => $this->getSurveyIsAnonymized(),
         );
+        $this->checkPermission($qid, 'read');
         $result .= $this->getController()->renderPartial('/admin/conditions/includes/form_editconditions_header', $data, true);
 
         $scriptResult = ""
@@ -907,6 +923,8 @@ class ConditionsAction extends SurveyCommonAction
      */
     public function renderPartialView(string $what, ?array $data = null, bool $return = false, bool $processOutput = false)
     {
+        $qid = LSYii_Application::getQuestionId();
+        $this->checkPermission($qid, 'read');
         switch ($what) {
             case 'navigator':
                 $view = '/admin/conditions/includes/navigator';
@@ -948,6 +966,8 @@ class ConditionsAction extends SurveyCommonAction
      */
     public function createNavigatorUrl(int $gid, int $qid): string
     {
+        $qid = LSYii_Application::getQuestionId();
+        $this->checkPermission($qid, 'read');
         return $this->getController()->createUrl(
             '/admin/conditions/sa/index/subaction/editconditionsform/',
             array(
@@ -966,6 +986,9 @@ class ConditionsAction extends SurveyCommonAction
      */
     public function myCreateUrl(string $pathKey, array $params = [])
     {
+        $qid = LSYii_Application::getQuestionId();
+        $this->checkPermission($qid, 'read');
+
         switch ($pathKey) {
             case 'quickAddCondition':
                 $path = '/admin/conditions/sa/quickAddCondition';
@@ -1022,6 +1045,7 @@ class ConditionsAction extends SurveyCommonAction
 
         $jn = 0;
         foreach ($cquestions as $cqn) {
+            $this->checkPermission($cqn[1]);
             $javascriptpre .= "QFieldnames[$jn]='$cqn[3]';\n"
                 . "Qcqids[$jn]='$cqn[1]';\n"
                 . "Qtypes[$jn]='$cqn[2]';\n";
@@ -1068,5 +1092,25 @@ class ConditionsAction extends SurveyCommonAction
     protected function shouldShowScenario(string $subaction, int $scenariocount): bool
     {
         return $subaction != "editthiscondition" && ($scenariocount == 1 || $scenariocount == 0);
+    }
+
+    /**
+     * Check permission
+     * @param integer $qid
+     * @param string $permission
+     * @param integer|null $surveyId
+     * @param integer|null $gid
+     * @throws CHttpException
+     * @return void
+     */
+    private function checkPermission(int $qid, string $permission = 'read')
+    {
+        if (!$qid) {
+            throw new CHttpException(400, gT("Your request is invalid.", 'unescaped'));
+        }
+        $question = Question::model()->findByPk($qid);
+        if (!Permission::model()->hasSurveyPermission($question->sid, 'surveycontent', $permission)) {
+            throw new CHttpException(403, gT("Access denied!", 'unescaped'));
+        }
     }
 }
