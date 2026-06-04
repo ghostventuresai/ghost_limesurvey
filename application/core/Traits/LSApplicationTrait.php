@@ -75,4 +75,155 @@ trait LSApplicationTrait
         }
         return $baseUrl;
     }
+
+    /**
+     * Creates an absolute URL that is validated against allowed hosts.
+     * This prevents host header injection attacks by ensuring the generated URL
+     * uses a trusted host from allowed_hosts.php or the configured publicurl.
+     *
+     * @param string $route the URL route.
+     * @param array $params additional GET parameters (name=>value).
+     * @param string $schema schema to use (e.g. http, https).
+     * @param string $ampersand the token separating name-value pairs in the URL.
+     * @return string|false the constructed URL with a validated host, or false if no trusted host is available.
+     */
+    public function createValidatedAbsoluteUrl($route, $params = array(), $schema = '', $ampersand = '&')
+    {
+        // Use createPublicUrl which builds the URL from the configured publicurl,
+        // avoiding reliance on the potentially untrusted Host header.
+        try {
+            $url = $this->createPublicUrl($route, $params, $schema, $ampersand);
+        } catch (\CHttpException $e) {
+            // getHostInfo() may throw if the request host is not in allowed_hosts.php.
+            // Return false gracefully for email URL generation paths.
+            return false;
+        }
+
+        $parsedUrl = parse_url($url);
+        if (!isset($parsedUrl['scheme']) || !isset($parsedUrl['host'])) {
+            return false;
+        }
+
+        // Defense in depth: verify the host is in the allowlist
+        if ($this->isHostAllowed($parsedUrl['host'])) {
+            return $url;
+        }
+
+        return false;
+    }
+
+    /**
+     * Checks whether a given host name is in the allowed hosts list.
+     * Lenient when allowed_hosts.php does not exist yet (returns true).
+     * Once the file exists with entries, strictly enforces the allowlist.
+     * The host from publicurl (if configured) is always auto-included.
+     *
+     * @param string $host The host name to validate.
+     * @return bool True if the host is allowed, false otherwise.
+     */
+    public function isHostAllowed($host)
+    {
+        $allowedHosts = $this->loadAllowedHosts();
+
+        // If no allowed_hosts.php is configured yet, be lenient (don't block).
+        if (empty($allowedHosts)) {
+            return true;
+        }
+
+        $host = strtolower(trim($host));
+
+        // publicurl host is always trusted
+        $publicUrl = Yii::app()->getConfig('publicurl');
+        if (!empty($publicUrl)) {
+            $parsed = parse_url($publicUrl);
+            if (isset($parsed['host']) && strtolower($parsed['host']) === $host) {
+                return true;
+            }
+        }
+
+        foreach ($allowedHosts as $allowed) {
+            if (strtolower(trim($allowed)) === $host) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Loads the allowed hosts from /application/config/allowed_hosts.php
+     *
+     * The file should return an array of allowed domain names (no protocol, no port), e.g.:
+     * <?php return ['example.com', 'www.example.com'];
+     *
+     * @return array List of allowed host names, or empty array if file doesn't exist or is empty.
+     */
+    public function loadAllowedHosts()
+    {
+        $filePath = Yii::app()->getBasePath() . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'allowed_hosts.php';
+        if (file_exists($filePath)) {
+            $hosts = require($filePath);
+            if (is_array($hosts) && !empty($hosts)) {
+                return $hosts;
+            }
+        }
+        return [];
+    }
+
+    /**
+     * Writes the allowed_hosts.php config file with the given hosts array.
+     *
+     * @param array $hosts Array of allowed domain names (no protocol, no port).
+     * @return bool True on success, false on failure.
+     */
+    public function writeAllowedHosts(array $hosts)
+    {
+        // Sanitize: only allow valid domain names or IP addresses
+        $sanitized = [];
+        foreach ($hosts as $host) {
+            if (!is_string($host)) {
+                continue;
+            }
+            $host = trim($host);
+            // Must match a valid hostname (RFC 952/1123) or IP address
+            if (
+                filter_var($host, FILTER_VALIDATE_IP) !== false
+                || preg_match('/^([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$/', $host)
+            ) {
+                $sanitized[] = $host;
+            }
+        }
+        if (empty($sanitized)) {
+            return false;
+        }
+
+        $filePath = Yii::app()->getBasePath() . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'allowed_hosts.php';
+        $content = "<?php\n"
+            . "/**\n"
+            . " * Allowed Hosts Configuration\n"
+            . " *\n"
+            . " * This file contains the list of trusted host names for this LimeSurvey\n"
+            . " * installation. Once this file exists with entries, any request whose\n"
+            . " * HTTP Host header does not match an entry here (or the configured publicurl)\n"
+            . " * will be rejected. This prevents host header injection attacks.\n"
+            . " *\n"
+            . " * Each entry should be a domain name only.\n"
+            . " * Do NOT include the protocol/scheme (http:// or https://) or port numbers.\n"
+            . " * The host from the 'publicurl' setting is always trusted implicitly.\n"
+            . " *\n"
+            . " * Examples:\n"
+            . " *   'example.com'\n"
+            . " *   'surveys.example.com'\n"
+            . " *   'localhost'\n"
+            . " *\n"
+            . " * This file is auto-generated on first admin login if it does not exist.\n"
+            . " * You may edit it manually to add or change allowed hosts.\n"
+            . " */\n"
+            . "return [\n";
+        foreach ($sanitized as $host) {
+            $content .= "    " . var_export($host, true) . ",\n";
+        }
+        $content .= "];\n";
+        return @file_put_contents($filePath, $content) !== false;
+    }
 }
